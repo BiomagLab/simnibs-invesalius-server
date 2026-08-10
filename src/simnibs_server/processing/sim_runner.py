@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
+import glob
 import logging
 import os
+import shutil
 from typing import Callable, Optional
 
 log = logging.getLogger(__name__)
@@ -10,36 +12,27 @@ log = logging.getLogger(__name__)
 ProgressCb = Callable[[str, int], None]
 DoneCb = Callable[[bool, Optional[str], Optional[str]], None]
 
+# Files that only SimNIBS writes into an output folder.
+_SIM_ARTIFACT_PATTERNS = (
+    "simnibs_simulation*.mat",
+    "simnibs_simulation*.log",
+    "*_TMS_*.msh",
+)
+
 
 def run(
-    m2m_dir: str,
-    out_dir: str,
-    coil: str,
-    didt: float,
-    matsimnibs: list,
-    progress_cb: ProgressCb,
-    done_cb: DoneCb,
+    m2m_dir: str,              # m2m_subjectID folder produced by CHARM
+    out_dir: str,              # where simulation results are written
+    coil: str,                 # SimNIBS coil file (.tcd or .ccd)
+    didt: float,               # rate of change of coil current (A/s), e.g. 1e6
+    matsimnibs: list,          # 4×4 coil-to-MRI transform, as a nested list
+    progress_cb: ProgressCb,   # called with (message, percent) during the run
+    done_cb: DoneCb,           # called with (success, error_msg, result_msh_path)
+    overwrite: bool = False,   # empty out_dir first, discarding the previous run
 ) -> None:
     """Run a TMS e-field simulation using the SimNIBS Python API.
 
     Called in a daemon thread by the message handler.
-
-    Parameters
-    ----------
-    m2m_dir:
-        Path to the m2m_subjectID folder produced by CHARM.
-    out_dir:
-        Directory where simulation results will be written.
-    coil:
-        Path to a SimNIBS coil file (.tcd or .ccd).
-    didt:
-        Rate of change of coil current (A/s), e.g. 1e6.
-    matsimnibs:
-        4×4 coil-to-MRI transformation matrix as a nested list.
-    progress_cb:
-        Called with (message, percent) as the run progresses.
-    done_cb:
-        Called with (success, error_msg, result_msh_path) when finished.
     """
     try:
         import simnibs
@@ -47,6 +40,15 @@ def run(
     except ImportError as exc:
         done_cb(False, f"Could not import simnibs: {exc}", None)
         return
+
+    if overwrite:
+        try:
+            removed = _clear_output_dir(out_dir)
+        except Exception as exc:
+            done_cb(False, f"Could not empty the output folder {out_dir}: {exc}", None)
+            return
+        if removed:
+            log.info("Emptied %s (%d entries) before re-running", out_dir, removed)
 
     os.makedirs(out_dir, exist_ok=True)
     progress_cb("Building simulation session…", 5)
@@ -93,6 +95,28 @@ def run(
 
     progress_cb("Simulation complete.", 100)
     done_cb(True, None, result_path)
+
+
+def _is_simnibs_output_dir(out_dir: str) -> bool:
+    """True if out_dir holds files SimNIBS wrote, and is therefore safe to empty."""
+    return any(
+        glob.glob(os.path.join(out_dir, pattern)) for pattern in _SIM_ARTIFACT_PATTERNS
+    )
+
+
+def _clear_output_dir(out_dir: str) -> int:
+    """Only ever empties a folder SimNIBS itself wrote to."""
+    if not os.path.isdir(out_dir) or not _is_simnibs_output_dir(out_dir):
+        return 0
+    removed = 0
+    for name in os.listdir(out_dir):
+        entry = os.path.join(out_dir, name)
+        if os.path.isdir(entry) and not os.path.islink(entry):
+            shutil.rmtree(entry)
+        else:
+            os.unlink(entry)
+        removed += 1
+    return removed
 
 
 def _find_result_msh(out_dir: str) -> Optional[str]:

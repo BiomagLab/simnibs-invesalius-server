@@ -93,6 +93,7 @@ class MessageHandler:
         coil = data.get("coil", "")
         didt = float(data.get("didt", 1_000_000.0))
         matsimnibs = data.get("matsimnibs")
+        overwrite = bool(data.get("overwrite", False))
 
         if not m2m_dir or not out_dir or not coil:
             self._emit.error(
@@ -113,6 +114,7 @@ class MessageHandler:
             args=(m2m_dir, out_dir, coil, didt, matsimnibs,
                   lambda msg, pct: self._emit.progress(msg, pct),
                   self._on_sim_done),
+            kwargs={"overwrite": overwrite},
             daemon=True,
             name="sim-runner",
         ).start()
