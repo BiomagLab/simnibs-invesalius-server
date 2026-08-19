@@ -22,6 +22,9 @@ class MessageEmit:
     def charm_done(self, m2m_dir: str) -> None:
         self._client.emit("Charm done", {"m2m_dir": m2m_dir})
 
+    def simulation_folder(self, output_dir: str) -> None:
+        self._client.emit("SimNIBS simulation folder", {"output_dir": output_dir})
+
     def simulation_done(self, result_msh: str) -> None:
         self._client.emit("SimNIBS efield loaded", {"result_msh": result_msh})
 

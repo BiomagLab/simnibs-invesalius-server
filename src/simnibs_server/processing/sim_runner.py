@@ -104,6 +104,22 @@ def _is_simnibs_output_dir(out_dir: str) -> bool:
     )
 
 
+def _has_results(out_dir: str) -> bool:
+    """True if SimNIBS would refuse to run in out_dir because it already holds results."""
+    return bool(glob.glob(os.path.join(out_dir, "simnibs_simulation*.mat")))
+
+
+def resolve_output_dir(out_dir: str, limit: int = 100) -> str:
+    """Return the folder this run should write to, given what is already on disk."""
+    if not out_dir or not _has_results(out_dir):
+        return out_dir
+    for n in range(2, limit + 1):
+        candidate = f"{out_dir}_{n:03d}"
+        if not _has_results(candidate):
+            return candidate
+    return out_dir
+
+
 def _clear_output_dir(out_dir: str) -> int:
     """Only ever empties a folder SimNIBS itself wrote to."""
     if not os.path.isdir(out_dir) or not _is_simnibs_output_dir(out_dir):

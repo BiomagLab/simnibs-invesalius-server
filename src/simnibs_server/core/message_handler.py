@@ -108,6 +108,13 @@ class MessageHandler:
             )
             return
 
+        if not overwrite:
+            resolved = sim_runner.resolve_output_dir(out_dir)
+            if resolved != out_dir:
+                log.info("%s already holds results, writing to %s instead", out_dir, resolved)
+            out_dir = resolved
+        self._emit.simulation_folder(out_dir)
+
         self._emit.progress("Starting simulation…", 0)
         threading.Thread(
             target=sim_runner.run,
