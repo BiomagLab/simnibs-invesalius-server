@@ -48,15 +48,21 @@ def run(
             done_cb(False, f"Could not empty the output folder {out_dir}: {exc}", None)
             return
         if removed:
-            log.info("Emptied %s (%d entries) before re-running", out_dir, removed)
+            log.info("Emptied %s (%d files) before re-running", out_dir, removed)
+            progress_cb(f"Emptied {os.path.basename(out_dir)} ({removed} files)", 2)
 
-    os.makedirs(out_dir, exist_ok=True)
     progress_cb("Building simulation session…", 5)
 
     try:
         import numpy as np
 
         s = sim_struct.SESSION()
+        if not overwrite:
+            out_dir = f"{out_dir}_{s.time_str}"
+
+        os.makedirs(out_dir, exist_ok=True)
+        progress_cb(f"Writing to {os.path.basename(out_dir)}", 6)
+
         s.subpath = m2m_dir
         s.pathfem = out_dir
 
@@ -104,34 +110,21 @@ def _is_simnibs_output_dir(out_dir: str) -> bool:
     )
 
 
-def _has_results(out_dir: str) -> bool:
-    """True if SimNIBS would refuse to run in out_dir because it already holds results."""
-    return bool(glob.glob(os.path.join(out_dir, "simnibs_simulation*.mat")))
-
-
-def resolve_output_dir(out_dir: str, limit: int = 100) -> str:
-    """Return the folder this run should write to, given what is already on disk."""
-    if not out_dir or not _has_results(out_dir):
-        return out_dir
-    for n in range(2, limit + 1):
-        candidate = f"{out_dir}_{n:03d}"
-        if not _has_results(candidate):
-            return candidate
-    return out_dir
+def count_files(path: str) -> int:
+    return sum(len(names) for _, _, names in os.walk(path))
 
 
 def _clear_output_dir(out_dir: str) -> int:
-    """Only ever empties a folder SimNIBS itself wrote to."""
+    """Only ever empties a folder SimNIBS itself wrote to. Returns the files removed."""
     if not os.path.isdir(out_dir) or not _is_simnibs_output_dir(out_dir):
         return 0
-    removed = 0
+    removed = count_files(out_dir)
     for name in os.listdir(out_dir):
         entry = os.path.join(out_dir, name)
         if os.path.isdir(entry) and not os.path.islink(entry):
             shutil.rmtree(entry)
         else:
             os.unlink(entry)
-        removed += 1
     return removed
 
 
