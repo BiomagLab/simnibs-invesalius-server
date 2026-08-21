@@ -65,6 +65,8 @@ def run(
 
         s.subpath = m2m_dir
         s.pathfem = out_dir
+        # The result is shown in InVesalius, so SimNIBS need not launch gmsh.
+        s.open_in_gmsh = False
 
         tms = s.add_tmslist()
         tms.fnamecoil = coil
