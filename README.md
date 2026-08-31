@@ -4,6 +4,19 @@ External processing server that runs [SimNIBS](https://simnibs.github.io/simnibs
 
 ---
 
+## Architecture
+
+Two processes sit between InVesalius and SimNIBS:
+
+- **`relay_server.py`** — a small async Socket.IO/ASGI hub. It has no SimNIBS dependency and just forwards messages between rooms: `from_neuronavigation` → `to_simnibs`, `from_simnibs` → `to_neuronavigation`, `from_robot` → `to_neuronavigation`.
+- **`server.py`** — the SimNIBS worker. Connects to the relay as a Socket.IO client, polls its receive buffer, dispatches requests to the `processing/` runners, and emits progress/results/errors back through the relay.
+
+```
+InVesalius  <-- Socket.IO -->  relay_server.py  <-- Socket.IO -->  server.py  -->  SimNIBS
+```
+
+---
+
 ## Structure
 
 ```
@@ -13,12 +26,13 @@ simnibs-invesalius-server/
 ├── src/
 │   └── simnibs_server/
 │       ├── core/
-│       │   ├── socket_client.py 
+│       │   ├── socket_client.py
 │       │   ├── message_handler.py
 │       │   └── message_emit.py
 │       └── processing/
 │           ├── charm_runner.py
-│           └── nifti_loader.py
+│           ├── sim_runner.py
+│           └── msh_to_surface.py
 ├── requirements.txt
 └── README.md
 ```
@@ -29,10 +43,51 @@ simnibs-invesalius-server/
 
 All messages follow the InVesalius pubsub format: `{"topic": "...", "data": {...}}`.
 
+### Incoming (InVesalius → server)
+
+| Topic | Data | Notes |
+|---|---|---|
+| `From Neuronavigation: Send coil pose` | `coord` | Received but currently unused server-side — InVesalius owns the coil-pose → `matsimnibs` conversion. |
+| `SimNIBS: Run charm` | `subject_dir`, `mri_files`, `forcerun`, `force_qform`, `force_sform` | Runs CHARM segmentation. `forcerun` wipes an existing `subject_dir` first. |
+| `SimNIBS: Cancel charm` | — | CHARM cannot be interrupted via the Python API; this only reports the limitation back. |
+| `SimNIBS: Run simulation` | `m2m_dir`, `output_dir`, `coil`, `didt`, `matsimnibs`, `overwrite` | Runs a TMS e-field simulation for one coil position. Requires a coil pose matrix from navigation. |
+| `SimNIBS: Cancel simulation` | — | Same limitation as charm cancellation. |
+| `SimNIBS: Convert msh` | `result_msh` | Converts an existing result `.msh` to a VTK surface without re-running the simulation. |
+
+### Outgoing (server → InVesalius)
+
+| Topic | Data | Sent when |
+|---|---|---|
+| `SimNIBS progress` | `message`, `percent` | Throughout CHARM, simulation, and msh conversion. |
+| `Charm done` | `m2m_dir` | CHARM finishes successfully; followed by `Open other files` for the tissue-label NIfTI. |
+| `SimNIBS efield loaded` | `result_msh` | Simulation (or standalone conversion) finishes; path is the VTK surface, falling back to the raw `.msh` if conversion failed. |
+| `SimNIBS error` | `message` | Any failure in charm, simulation, or conversion. |
+| `Open other files` | `filepath` | Asks InVesalius to load a file, e.g. `final_tissues.nii.gz` after CHARM. |
+
+### Behavior notes
+
+- **Output folders**: by default, `SimNIBS: Run simulation` writes to a new `output_dir_<timestamp>` folder (SimNIBS' own session timestamp) so results are never clobbered. Pass `overwrite: true` to write into `output_dir` directly; if it already holds files from a previous SimNIBS run, they are cleared first (the clear only ever touches folders recognized as SimNIBS output).
+- **GMSH**: `open_in_gmsh` is disabled for simulation runs — results are rendered in InVesalius instead.
+
+---
+
+## Running
+
+Start the relay, then the SimNIBS server (from a SimNIBS-enabled Python environment), then InVesalius pointed at the relay:
+
+```bash
+python relay_server.py [host] <port>
+python server.py [host] <port>          # same host/port as the relay
+python app.py --remote-host http://<relay-host>:<port>   # InVesalius
+```
+
+Default host for both is `127.0.0.1`.
+
 ---
 
 ## Requirements
 
 - Python 3.10+
-- SimNIBS 4.x installed with its Python environment active — `simnibs.segmentation.charm_main` and `simnibs.simulation` must be importable.
+- SimNIBS 4.x installed with its Python environment active — `simnibs.segmentation.charm_main`, `simnibs.simulation`, and `simnibs.mesh_io` must be importable.
 - InVesalius 3
+- See [requirements.txt](requirements.txt) for the remaining Python dependencies (Socket.IO client/server, uvicorn, scipy, nibabel).
