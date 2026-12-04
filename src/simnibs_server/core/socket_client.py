@@ -25,8 +25,9 @@ class SocketClient:
         URL of the relay server, e.g. ``"http://127.0.0.1:5000"``.
     """
 
-    def __init__(self, remote_host: str):
+    def __init__(self, remote_host: str, *, token: Optional[str] = None, session: str = "default"):
         self._remote_host = remote_host
+        self._auth = {"role": "simnibs", "session": session, "token": token}
         self._buffer: Queue = Queue()
         self._connected = False
         self._stop_event = threading.Event()
@@ -157,6 +158,7 @@ class SocketClient:
                     log.info("SocketClient: connecting to %s…", self._remote_host)
                     self._sio.connect(
                         self._remote_host,
+                        auth=self._auth,
                         wait_timeout=5,
                         transports=["websocket", "polling"],
                     )

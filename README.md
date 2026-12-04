@@ -87,6 +87,18 @@ python app.py --remote-host http://<relay-host>:<port>   # InVesalius
 
 Default host for both is `127.0.0.1`.
 
+### Relay access and sessions
+
+Local use keeps the existing commands and uses the `default` session. Without a token, the relay accepts loopback clients only and keeps Socket.IO's same-origin checks. Payloads are limited to 1 MB; this protocol sends file paths, not MRI or mesh contents.
+
+For network use, set `SIMNIBS_RELAY_TOKEN` to the same secret in the relay and worker environments. Set `SIMNIBS_SESSION` in the worker to identify the paired navigation session (letters, digits, `_` and `-`, up to 64 characters). Start the relay and worker with the desired host/port, then pass the token and session in InVesalius's remote URL:
+
+```bash
+python app.py --remote-host "http://<relay-host>:<port>?token=<url-encoded-secret>&session=station1"
+```
+
+Clients that support Socket.IO authentication can instead provide `auth={"token": "...", "session": "station1", "role": "neuronavigation"}`. The worker sends its authentication automatically. Each session accepts one SimNIBS worker, and messages/results stay within that session. Run one relay process; multiple relay processes do not share session state. Use HTTPS through a trusted reverse proxy when the network is not trusted, and keep token-bearing URLs out of logs and shared command histories.
+
 ---
 
 ## Requirements

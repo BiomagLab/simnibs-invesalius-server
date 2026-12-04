@@ -12,6 +12,7 @@ InVesalius must be started with:
 
 import argparse
 import logging
+import os
 import time
 
 from src.simnibs_server.core.socket_client import SocketClient
@@ -34,7 +35,11 @@ def main(argv=None) -> None:
         datefmt="%H:%M:%S",
     )
     relay_url = f"http://{args.host}:{args.port}"
-    socket_client = SocketClient(relay_url)
+    socket_client = SocketClient(
+        relay_url,
+        token=os.environ.get("SIMNIBS_RELAY_TOKEN"),
+        session=os.environ.get("SIMNIBS_SESSION", "default"),
+    )
     message_emit = MessageEmit(socket_client)
     message_handler = MessageHandler(socket_client, message_emit)
     log.info("Connecting to relay at %s", relay_url)
