@@ -10,40 +10,33 @@ InVesalius must be started with:
   python app.py --remote-host http://localhost:5000
 """
 
+import argparse
 import logging
-import sys
 import time
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="[%(asctime)s] %(levelname)s %(name)s: %(message)s",
-    datefmt="%H:%M:%S",
-)
-log = logging.getLogger("simnibs-server")
-
-_DEFAULT_HOST = "127.0.0.1"
-
-if len(sys.argv) == 3:
-    host = sys.argv[1]
-    port = int(sys.argv[2])
-elif len(sys.argv) == 2:
-    host = _DEFAULT_HOST
-    port = int(sys.argv[1])
-else:
-    print(f"Usage: python {sys.argv[0]} [host] port")
-    sys.exit(1)
-
-relay_url = f"http://{host}:{port}"
 
 from src.simnibs_server.core.socket_client import SocketClient
 from src.simnibs_server.core.message_emit import MessageEmit
 from src.simnibs_server.core.message_handler import MessageHandler
 
-socket_client = SocketClient(relay_url)
-message_emit = MessageEmit(socket_client)
-message_handler = MessageHandler(socket_client, message_emit)
+log = logging.getLogger("simnibs-server")
 
-if __name__ == "__main__":
+
+def main(argv=None) -> None:
+    parser = argparse.ArgumentParser(description="Run the SimNIBS worker.")
+    parser.add_argument("host", nargs="?", default="127.0.0.1")
+    parser.add_argument("port", type=int)
+    args = parser.parse_args(argv)
+    if not 1 <= args.port <= 65535:
+        parser.error("port must be between 1 and 65535")
+    logging.basicConfig(
+        level=logging.INFO,
+        format="[%(asctime)s] %(levelname)s %(name)s: %(message)s",
+        datefmt="%H:%M:%S",
+    )
+    relay_url = f"http://{args.host}:{args.port}"
+    socket_client = SocketClient(relay_url)
+    message_emit = MessageEmit(socket_client)
+    message_handler = MessageHandler(socket_client, message_emit)
     log.info("Connecting to relay at %s", relay_url)
     socket_client.connect()
 
@@ -55,3 +48,7 @@ if __name__ == "__main__":
         log.info("Shutting down.")
     finally:
         socket_client.disconnect()
+
+
+if __name__ == "__main__":
+    main()
