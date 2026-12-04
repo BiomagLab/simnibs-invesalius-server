@@ -70,6 +70,7 @@ All messages follow the InVesalius pubsub format: `{"topic": "...", "data": {...
 - **Input protection**: use dedicated output directories outside the input MRI/model directories. Outputs cannot contain input files or overlap input model directories. Filesystem roots, the home directory, and the working directory are rejected as outputs.
 - **One task at a time**: CHARM, simulations, and conversions share one processing slot. Additional requests receive a busy error. Shutdown waits for the current task to finish before disconnecting.
 - **Validation**: malformed requests emit an error without stopping the worker. Flags must be booleans; `didt` must be finite; `matsimnibs` must be a finite, non-singular 4x4 matrix with homogeneous last row `[0, 0, 0, 1]`.
+- **Surface conversion**: the gray-matter triangle surface (tag `1002`) must exist. Other tissue surfaces are never substituted. Vector-only meshes reuse one interpolation for both vector output and its magnitude.
 - **GMSH**: `open_in_gmsh` is disabled for simulation runs — results are rendered in InVesalius instead.
 
 ---
