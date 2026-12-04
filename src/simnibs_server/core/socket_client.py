@@ -3,8 +3,8 @@
 
 import logging
 import threading
-import time
-from queue import Queue
+from collections import deque
+from queue import Empty, Queue
 from typing import Optional
 
 import socketio
@@ -25,9 +25,13 @@ class SocketClient:
         URL of the relay server, e.g. ``"http://127.0.0.1:5000"``.
     """
 
-    def __init__(self, remote_host: str):
+    def __init__(self, remote_host: str, *, token: Optional[str] = None, session: str = "default"):
         self._remote_host = remote_host
+        self._auth = {"role": "simnibs", "session": session, "token": token}
         self._buffer: Queue = Queue()
+        # shortcut: completions live in memory, persist them if restart recovery is needed.
+        self._pending = deque()
+        self._emit_lock = threading.Lock()
         self._connected = False
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -49,11 +53,14 @@ class SocketClient:
 
     def disconnect(self) -> None:
         """Stop the background thread and close the connection."""
+        self._flush_pending()
+        if self._pending:
+            log.warning("Shutting down with %d unacknowledged completion messages", len(self._pending))
         self._stop_event.set()
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=5)
 
-    def emit(self, topic: str, data: dict) -> bool:
+    def emit(self, topic: str, data: dict, *, retry: bool = False) -> bool:
         """
         Send a message to InVesalius via the relay.
 
@@ -70,17 +77,34 @@ class SocketClient:
         Returns
         -------
         bool
-            True if the emit succeeded, False if not connected.
+            True if sent, or queued for acknowledged delivery when retry=True.
         """
-        if not self._sio or not self._connected:
-            log.warning("SocketClient: cannot emit '%s' — not connected", topic)
-            return False
-        try:
-            self._sio.emit("from_simnibs", {"topic": topic, "data": data})
-            return True
-        except Exception as exc:
-            log.error("SocketClient: emit failed for '%s': %s", topic, exc)
-            return False
+        message = {"topic": topic, "data": data}
+        with self._emit_lock:
+            if retry:
+                self._pending.append(message)
+                return True
+            if not self._sio or not self._connected:
+                return False
+            try:
+                self._sio.emit("from_simnibs", message)
+                return True
+            except Exception as exc:
+                log.error("SocketClient: emit failed for '%s': %s", topic, exc)
+                return False
+
+    def _flush_pending(self) -> None:
+        with self._emit_lock:
+            while self._pending and self._sio and self._connected:
+                try:
+                    accepted = self._sio.call("from_simnibs", self._pending[0], timeout=5)
+                    if accepted is not True:
+                        log.warning("Relay did not accept the completion message; will retry")
+                        return
+                except Exception as exc:
+                    log.warning("Completion delivery failed; will retry: %s", exc)
+                    return
+                self._pending.popleft()
 
     def get_buffer(self) -> list[dict]:
         """
@@ -95,34 +119,30 @@ class SocketClient:
             May be empty if no messages have arrived.
         """
         messages = []
-        while not self._buffer.empty():
+        while True:
             try:
                 messages.append(self._buffer.get_nowait())
-            except Exception:
+            except Empty:
                 break
         return messages
 
     def clear_buffer(self) -> None:
         """Discard all buffered messages."""
-        while not self._buffer.empty():
+        while True:
             try:
                 self._buffer.get_nowait()
-            except Exception:
+            except Empty:
                 break
 
     @property
     def is_connected(self) -> bool:
         return self._connected
 
-  
     def _run(self) -> None:
         self._sio = socketio.Client(
             logger=False,
             engineio_logger=False,
-            reconnection=True,
-            reconnection_attempts=0,
-            reconnection_delay=1,
-            reconnection_delay_max=10,
+            reconnection=False,
         )
 
         @self._sio.event
@@ -131,9 +151,9 @@ class SocketClient:
             log.info("SocketClient: connected to %s", self._remote_host)
 
         @self._sio.event
-        def disconnect():
+        def disconnect(reason=None):
             self._connected = False
-            log.warning("SocketClient: disconnected (will auto-reconnect)")
+            log.warning("SocketClient: disconnected (will retry)")
 
         @self._sio.event
         def connect_error(data):
@@ -157,15 +177,17 @@ class SocketClient:
                     log.info("SocketClient: connecting to %s…", self._remote_host)
                     self._sio.connect(
                         self._remote_host,
+                        auth=self._auth,
                         wait_timeout=5,
                         transports=["websocket", "polling"],
                     )
                 while self._sio.connected and not self._stop_event.is_set():
-                    time.sleep(0.5)
+                    self._flush_pending()
+                    self._stop_event.wait(0.5)
             except Exception as exc:
                 if not self._stop_event.is_set():
                     log.warning("SocketClient: %s — retrying in 2 s", exc)
-                    time.sleep(2)
+                    self._stop_event.wait(2)
 
         if self._sio and self._sio.connected:
             self._sio.disconnect()
