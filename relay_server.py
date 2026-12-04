@@ -6,6 +6,7 @@ import hmac
 import ipaddress
 import os
 import re
+from collections import OrderedDict
 from urllib.parse import parse_qs
 
 import socketio
@@ -14,10 +15,13 @@ import uvicorn
 sio = socketio.AsyncServer(
     async_mode="asgi",
     max_http_buffer_size=1_000_000,
+    always_connect=True,
 )
 app = socketio.ASGIApp(sio)
 _TOKEN = os.environ.get("SIMNIBS_RELAY_TOKEN", "")
 _workers: dict[str, str] = {}
+# shortcut: keep the latest completion for 128 sessions in memory, persist for restart recovery.
+_results = OrderedDict()
 
 
 async def _forward(sid, msg, role, event, destination):
@@ -27,6 +31,17 @@ async def _forward(sid, msg, role, event, destination):
     if (not isinstance(msg, dict) or not isinstance(msg.get("topic"), str)
             or not isinstance(msg.get("data", {}), dict)):
         return False
+    if role == "simnibs":
+        key = session["session"]
+        if msg["topic"] in ("Charm done", "SimNIBS efield loaded", "SimNIBS error"):
+            _results[key] = [msg]
+        elif (msg["topic"] == "Open other files" and key in _results
+              and _results[key][0]["topic"] == "Charm done"):
+            _results[key] = _results[key][:1] + [msg]
+        if key in _results:
+            _results.move_to_end(key)
+            if len(_results) > 128:
+                _results.popitem(last=False)
     await sio.emit(event, msg, room=f"{session['session']}:{destination}", skip_sid=sid)
     return True
 
@@ -78,6 +93,9 @@ async def connect(sid, environ, auth=None):
     try:
         await sio.save_session(sid, {"role": role, "session": session})
         await sio.enter_room(sid, f"{session}:{role}")
+        if role == "neuronavigation":
+            for message in _results.get(session, []):
+                await sio.emit("to_neuronavigation", message, to=sid)
     except Exception:
         if _workers.get(session) == sid:
             del _workers[session]
@@ -103,7 +121,10 @@ def main(argv=None) -> None:
     if args.host not in ("127.0.0.1", "::1", "localhost") and not _TOKEN:
         parser.error("set SIMNIBS_RELAY_TOKEN before binding to a network interface")
     print(f"[relay] starting on {args.host}:{args.port}")
-    uvicorn.run(app, host=args.host, port=args.port, loop="asyncio")
+    uvicorn.run(
+        app, host=args.host, port=args.port, loop="asyncio",
+        log_level="warning", access_log=False,
+    )
 
 
 if __name__ == "__main__":

@@ -32,7 +32,8 @@ simnibs-invesalius-server/
 │       └── processing/
 │           ├── charm_runner.py
 │           ├── sim_runner.py
-│           └── msh_to_surface.py
+│           ├── msh_to_surface.py
+│           └── output_dir.py
 ├── requirements.txt
 └── README.md
 ```
@@ -69,6 +70,7 @@ All messages follow the InVesalius pubsub format: `{"topic": "...", "data": {...
 - **Output folders**: simulation runs use a new `output_dir_<unique-id>` directory by default. `overwrite: true` uses the requested directory only if it is empty; otherwise a new sibling directory is created. CHARM refuses non-empty directories unless `forcerun: true`, which also creates a new sibling. Existing files are never deleted. Completion events carry the actual output path.
 - **Input protection**: use dedicated output directories outside the input MRI/model directories. Outputs cannot contain input files or overlap input model directories. Filesystem roots, the home directory, and the working directory are rejected as outputs.
 - **One task at a time**: CHARM, simulations, and conversions share one processing slot. Additional requests receive a busy error. Shutdown waits for the current task to finish before disconnecting.
+- **Reconnects**: completion, error, and file-opening events remain queued in the worker until acknowledged by the relay. The relay replays the latest completion (and its file-opening event) when navigation reconnects to the same session, retaining the last 128 sessions. Delivery can repeat an event after a lost acknowledgement. This state is kept in memory and is lost when the corresponding process exits; progress events are not replayed.
 - **Validation**: malformed requests emit an error without stopping the worker. Flags must be booleans; `didt` must be finite; `matsimnibs` must be a finite, non-singular 4x4 matrix with homogeneous last row `[0, 0, 0, 1]`.
 - **Surface conversion**: the gray-matter triangle surface (tag `1002`) must exist. Other tissue surfaces are never substituted. Vector-only meshes reuse one interpolation for both vector output and its magnitude.
 - **GMSH**: `open_in_gmsh` is disabled for simulation runs — results are rendered in InVesalius instead.
@@ -97,7 +99,7 @@ For network use, set `SIMNIBS_RELAY_TOKEN` to the same secret in the relay and w
 python app.py --remote-host "http://<relay-host>:<port>?token=<url-encoded-secret>&session=station1"
 ```
 
-Clients that support Socket.IO authentication can instead provide `auth={"token": "...", "session": "station1", "role": "neuronavigation"}`. The worker sends its authentication automatically. Each session accepts one SimNIBS worker, and messages/results stay within that session. Run one relay process; multiple relay processes do not share session state. Use HTTPS through a trusted reverse proxy when the network is not trusted, and keep token-bearing URLs out of logs and shared command histories.
+Clients that support Socket.IO authentication can instead provide `auth={"token": "...", "session": "station1", "role": "neuronavigation"}`. The worker sends its authentication automatically. Each session accepts one SimNIBS worker, and messages/results stay within that session. Run one relay process; multiple relay processes do not share session state. The relay script disables request logs to avoid recording URL tokens; when launching with Uvicorn directly, use `--log-level warning --no-access-log`. Use HTTPS through a trusted reverse proxy when the network is not trusted, and keep token-bearing URLs out of proxy logs and shared command histories.
 
 ---
 

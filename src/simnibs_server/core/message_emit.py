@@ -20,14 +20,14 @@ class MessageEmit:
         self._client.emit("SimNIBS progress", {"message": message, "percent": percent})
 
     def charm_done(self, m2m_dir: str) -> None:
-        self._client.emit("Charm done", {"m2m_dir": m2m_dir})
+        self._client.emit("Charm done", {"m2m_dir": m2m_dir}, retry=True)
 
     def simulation_done(self, result_msh: str) -> None:
-        self._client.emit("SimNIBS efield loaded", {"result_msh": result_msh})
+        self._client.emit("SimNIBS efield loaded", {"result_msh": result_msh}, retry=True)
 
     def error(self, message: str) -> None:
         log.error(message)
-        self._client.emit("SimNIBS error", {"message": message})
+        self._client.emit("SimNIBS error", {"message": message}, retry=True)
 
     def open_nifti(self, filepath: str) -> None:
-        self._client.emit("Open other files", {"filepath": filepath})
+        self._client.emit("Open other files", {"filepath": filepath}, retry=True)
