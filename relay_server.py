@@ -35,8 +35,10 @@ async def _forward(sid, msg, role, event, destination):
         key = session["session"]
         if msg["topic"] in ("Charm done", "SimNIBS efield loaded", "SimNIBS error"):
             _results[key] = [msg]
-        elif (msg["topic"] == "Open other files" and key in _results
-              and _results[key][0]["topic"] == "Charm done"):
+        elif (msg["topic"] in ("Open other files", "SimNIBS open nifti") and key in _results
+              and _results[key][0]["topic"] == "Charm done"
+              and msg.get("data", {}).get("request_id")
+              == _results[key][0].get("data", {}).get("request_id")):
             _results[key] = _results[key][:1] + [msg]
         if key in _results:
             _results.move_to_end(key)

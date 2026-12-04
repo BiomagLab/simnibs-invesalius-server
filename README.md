@@ -44,6 +44,8 @@ simnibs-invesalius-server/
 
 All messages follow the InVesalius pubsub format: `{"topic": "...", "data": {...}}`.
 
+SimNIBS requests from the updated InVesalius include a unique `request_id` in `data`. The worker echoes it in progress, completion, file-opening, and error events, including validation and busy errors. Each running job keeps its own ID. Requests without an ID remain supported for older clients.
+
 ### Incoming (InVesalius → server)
 
 | Topic | Data | Notes |
@@ -59,17 +61,19 @@ All messages follow the InVesalius pubsub format: `{"topic": "...", "data": {...
 
 | Topic | Data | Sent when |
 |---|---|---|
-| `SimNIBS progress` | `message`, `percent` | Throughout CHARM, simulation, and msh conversion. |
-| `Charm done` | `m2m_dir` | CHARM finishes successfully; followed by `Open other files` for the tissue-label NIfTI. |
-| `SimNIBS efield loaded` | `result_msh` | Simulation (or standalone conversion) finishes; path is the VTK surface. Conversion failures emit `SimNIBS error` and preserve the raw `.msh`. |
-| `SimNIBS error` | `message` | Any failure in charm, simulation, or conversion. |
-| `Open other files` | `filepath` | Asks InVesalius to load a file, e.g. `final_tissues.nii.gz` after CHARM. |
+| `SimNIBS progress` | `message`, `percent`, `request_id` | Throughout CHARM, simulation, and msh conversion. |
+| `Charm done` | `m2m_dir`, `request_id` | CHARM finishes successfully; followed by `SimNIBS open nifti` for the tissue-label NIfTI. |
+| `SimNIBS efield loaded` | `result_msh`, `request_id` | Simulation (or standalone conversion) finishes; path is the VTK surface. Conversion failures emit `SimNIBS error` and preserve the raw `.msh`. |
+| `SimNIBS error` | `message`, `request_id` | Any failure in charm, simulation, or conversion. |
+| `SimNIBS open nifti` | `filepath`, `request_id` | Asks InVesalius to load the tissue-label NIfTI only if the matching CHARM result was accepted. |
+| `Open other files` | `filepath` | Legacy file-opening event for requests without an ID. |
 
 ### Behavior notes
 
 - **Output folders**: simulation runs use a new `output_dir_<unique-id>` directory by default. `overwrite: true` uses the requested directory only if it is empty; otherwise a new sibling directory is created. CHARM refuses non-empty directories unless `forcerun: true`, which also creates a new sibling. Existing files are never deleted. Completion events carry the actual output path.
 - **Input protection**: use dedicated output directories outside the input MRI/model directories. Outputs cannot contain input files or overlap input model directories. Filesystem roots, the home directory, and the working directory are rejected as outputs.
 - **One task at a time**: CHARM, simulations, and conversions share one processing slot. Additional requests receive a busy error. Shutdown waits for the current task to finish before disconnecting.
+- **Request lifetime**: the updated InVesalius keeps its active request across a temporary disconnect in the same project. Cancelled requests, results from a closed project, and duplicate completions are ignored. Closing or restarting InVesalius does not restore an active request. Cancellation discards the client-side result; it does not stop the solver or free the worker until processing ends.
 - **Reconnects**: completion, error, and file-opening events remain queued in the worker until acknowledged by the relay. The relay replays the latest completion (and its file-opening event) when navigation reconnects to the same session, retaining the last 128 sessions. Delivery can repeat an event after a lost acknowledgement. This state is kept in memory and is lost when the corresponding process exits; progress events are not replayed.
 - **Validation**: malformed requests emit an error without stopping the worker. Flags must be booleans; `didt` must be finite; `matsimnibs` must be a finite, non-singular 4x4 matrix with homogeneous last row `[0, 0, 0, 1]`.
 - **Surface conversion**: the gray-matter triangle surface (tag `1002`) must exist. Other tissue surfaces are never substituted. Vector-only meshes reuse one interpolation for both vector output and its magnitude.
