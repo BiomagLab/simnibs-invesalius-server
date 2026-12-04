@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 
 import logging
+import math
 import os
 import threading
 from typing import Optional, TYPE_CHECKING
@@ -17,14 +18,63 @@ class MessageHandler:
     def __init__(self, socket_client: "SocketClient", message_emit: "MessageEmit") -> None:
         self._client = socket_client
         self._emit = message_emit
-        self._charm_runner = None
+        self._job_lock = threading.Lock()
+        self._job_thread = None
 
     def process_messages(self) -> None:
         """Drain the socket buffer and dispatch each message."""
         for msg in self._client.get_buffer():
-            topic = msg.get("topic", "")
-            data = msg.get("data", {})
-            self._dispatch(topic, data)
+            try:
+                if not isinstance(msg, dict) or not isinstance(msg.get("topic"), str):
+                    raise ValueError("Message must contain a string topic.")
+                data = msg.get("data", {})
+                if not isinstance(data, dict):
+                    raise ValueError("Message data must be an object.")
+                self._dispatch(msg["topic"], data)
+            except Exception as exc:
+                log.exception("Could not process request")
+                self._emit.error(f"Invalid or failed request: {exc}")
+
+    def _start_job(self, target, **kwargs) -> None:
+        if not self._job_lock.acquire(blocking=False):
+            self._emit.error("Server is busy; wait for the current task to finish.")
+            return
+
+        def execute():
+            try:
+                target(**kwargs)
+            except Exception as exc:
+                log.exception("Processing task failed")
+                self._emit.error(str(exc))
+            finally:
+                self._job_lock.release()
+
+        self._job_thread = threading.Thread(target=execute, daemon=False, name="simnibs-job")
+        try:
+            self._job_thread.start()
+        except Exception:
+            self._job_lock.release()
+            raise
+
+    def wait(self) -> None:
+        """Keep the connection alive until the current task has reported its result."""
+        if self._job_thread and self._job_thread.is_alive():
+            log.info("Waiting for the current processing task to finish.")
+            self._job_thread.join()
+
+    @staticmethod
+    def _path(data: dict, key: str) -> str:
+        value = data.get(key)
+        if not isinstance(value, str) or not value.strip() or "\0" in value:
+            raise ValueError(f"{key} must be a non-empty path string.")
+        return value
+
+    @staticmethod
+    def _flag(data: dict, key: str) -> bool:
+        value = data.get(key, False)
+        if not isinstance(value, bool):
+            raise ValueError(f"{key} must be true or false.")
+        return value
 
     def _dispatch(self, topic: str, data) -> None:
         match topic:
@@ -48,21 +98,23 @@ class MessageHandler:
         log.debug("Coil pose received from navigation (unused server-side): %s", data.get("coord"))
 
     def _on_run_charm(self, data: dict) -> None:
-        from src.simnibs_server.processing.charm_runner import CharmRunner
+        from src.simnibs_server.processing import charm_runner
 
-        subject_dir = data.get("subject_dir", "")
+        subject_dir = self._path(data, "subject_dir")
         mri_files = data.get("mri_files", [])
-        forcerun = bool(data.get("forcerun", False))
-        force_qform = bool(data.get("force_qform", False))
-        force_sform = bool(data.get("force_sform", False))
+        forcerun = self._flag(data, "forcerun")
+        force_qform = self._flag(data, "force_qform")
+        force_sform = self._flag(data, "force_sform")
 
-        if not subject_dir or not mri_files:
-            self._emit.error("SimNIBS: Run charm — missing subject_dir or mri_files")
-            return
+        if not isinstance(mri_files, list) or not 1 <= len(mri_files) <= 2:
+            raise ValueError("mri_files must contain one T1 path and optionally one T2 path.")
+        for path in mri_files:
+            self._path({"mri_file": path}, "mri_file")
+        if force_qform and force_sform:
+            raise ValueError("force_qform and force_sform cannot both be true.")
 
-        self._emit.progress("Starting CHARM…", 0)
-        self._charm_runner = CharmRunner()
-        self._charm_runner.start(
+        self._start_job(
+            charm_runner.run,
             subject_dir=subject_dir,
             mri_files=mri_files,
             forcerun=forcerun,
@@ -78,7 +130,6 @@ class MessageHandler:
                             "interrupted cleanly via the Python API.", 0)
 
     def _on_charm_done(self, success: bool, error: Optional[str], subject_dir: Optional[str]) -> None:
-        self._charm_runner = None
         if success:
             self._emit.charm_done(subject_dir)
             self._open_m2m_nifti(subject_dir)
@@ -87,55 +138,44 @@ class MessageHandler:
 
     def _on_run_simulation(self, data: dict) -> None:
         from src.simnibs_server.processing import sim_runner
+        import numpy as np
 
-        m2m_dir = data.get("m2m_dir", "")
-        out_dir = data.get("output_dir", "")
-        coil = data.get("coil", "")
-        didt = float(data.get("didt", 1_000_000.0))
+        m2m_dir = self._path(data, "m2m_dir")
+        out_dir = self._path(data, "output_dir")
+        coil = self._path(data, "coil")
+        didt = data.get("didt", 1_000_000.0)
         matsimnibs = data.get("matsimnibs")
-        overwrite = bool(data.get("overwrite", False))
+        overwrite = self._flag(data, "overwrite")
 
-        if not m2m_dir or not out_dir or not coil:
-            self._emit.error(
-                "SimNIBS: Run simulation — missing m2m_dir, output_dir, or coil"
-            )
-            return
-
-        if matsimnibs is None:
-            self._emit.error(
-                "SimNIBS: Run simulation — no matsimnibs in request. InVesalius must "
-                "send the coil pose matrix (a coil pose from navigation is required)."
-            )
-            return
-
-        self._emit.progress("Starting simulation…", 0)
-        threading.Thread(
-            target=sim_runner.run,
-            args=(m2m_dir, out_dir, coil, didt, matsimnibs,
-                  lambda msg, pct: self._emit.progress(msg, pct),
-                  self._on_sim_done),
-            kwargs={"overwrite": overwrite},
-            daemon=True,
-            name="sim-runner",
-        ).start()
+        if (isinstance(didt, bool) or not isinstance(didt, (int, float))
+                or not math.isfinite(didt)):
+            raise ValueError("didt must be a finite number.")
+        matrix = np.asarray(matsimnibs)
+        if (matrix.shape != (4, 4) or matrix.dtype.kind not in "iuf"
+                or not np.isfinite(matrix).all()
+                or not np.allclose(matrix[3], [0, 0, 0, 1])
+                or np.linalg.matrix_rank(matrix[:3, :3]) < 3):
+            raise ValueError("matsimnibs must be a finite, non-singular 4x4 coil pose matrix.")
+        self._start_job(
+            sim_runner.run,
+            m2m_dir=m2m_dir,
+            out_dir=out_dir,
+            coil=coil,
+            didt=didt,
+            matsimnibs=matsimnibs,
+            progress_cb=self._emit.progress,
+            done_cb=self._on_sim_done,
+            overwrite=overwrite,
+        )
 
     def _on_convert_msh(self, data: dict) -> None:
         """Convert a result .msh that already exists on disk."""
-        result_msh = data.get("result_msh", "")
-        if not result_msh:
-            self._emit.error("SimNIBS: Convert msh — no result_msh in request")
-            return
+        result_msh = self._path(data, "result_msh")
         if not os.path.isfile(result_msh):
             self._emit.error(f"SimNIBS: Convert msh — file not found: {result_msh}")
             return
 
-        self._emit.progress("Reading result mesh…", 0)
-        threading.Thread(
-            target=self._convert_msh,
-            args=(result_msh,),
-            daemon=True,
-            name="msh-converter",
-        ).start()
+        self._start_job(self._convert_msh, result_msh=result_msh)
 
     def _convert_msh(self, result_msh: str) -> None:
         from src.simnibs_server.processing import msh_to_surface

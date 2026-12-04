@@ -47,7 +47,10 @@ def main(argv=None) -> None:
     except KeyboardInterrupt:
         log.info("Shutting down.")
     finally:
-        socket_client.disconnect()
+        try:
+            message_handler.wait()
+        finally:
+            socket_client.disconnect()
 
 
 if __name__ == "__main__":

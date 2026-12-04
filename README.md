@@ -48,7 +48,7 @@ All messages follow the InVesalius pubsub format: `{"topic": "...", "data": {...
 | Topic | Data | Notes |
 |---|---|---|
 | `From Neuronavigation: Send coil pose` | `coord` | Received but currently unused server-side — InVesalius owns the coil-pose → `matsimnibs` conversion. |
-| `SimNIBS: Run charm` | `subject_dir`, `mri_files`, `forcerun`, `force_qform`, `force_sform` | Runs CHARM segmentation. `forcerun` wipes an existing `subject_dir` first. |
+| `SimNIBS: Run charm` | `subject_dir`, `mri_files`, `forcerun`, `force_qform`, `force_sform` | Runs CHARM segmentation. `forcerun` uses a new sibling directory when `subject_dir` is not empty. |
 | `SimNIBS: Cancel charm` | — | CHARM cannot be interrupted via the Python API; this only reports the limitation back. |
 | `SimNIBS: Run simulation` | `m2m_dir`, `output_dir`, `coil`, `didt`, `matsimnibs`, `overwrite` | Runs a TMS e-field simulation for one coil position. Requires a coil pose matrix from navigation. |
 | `SimNIBS: Cancel simulation` | — | Same limitation as charm cancellation. |
@@ -60,13 +60,16 @@ All messages follow the InVesalius pubsub format: `{"topic": "...", "data": {...
 |---|---|---|
 | `SimNIBS progress` | `message`, `percent` | Throughout CHARM, simulation, and msh conversion. |
 | `Charm done` | `m2m_dir` | CHARM finishes successfully; followed by `Open other files` for the tissue-label NIfTI. |
-| `SimNIBS efield loaded` | `result_msh` | Simulation (or standalone conversion) finishes; path is the VTK surface, falling back to the raw `.msh` if conversion failed. |
+| `SimNIBS efield loaded` | `result_msh` | Simulation (or standalone conversion) finishes; path is the VTK surface. Conversion failures emit `SimNIBS error` and preserve the raw `.msh`. |
 | `SimNIBS error` | `message` | Any failure in charm, simulation, or conversion. |
 | `Open other files` | `filepath` | Asks InVesalius to load a file, e.g. `final_tissues.nii.gz` after CHARM. |
 
 ### Behavior notes
 
-- **Output folders**: by default, `SimNIBS: Run simulation` writes to a new `output_dir_<timestamp>` folder (SimNIBS' own session timestamp) so results are never clobbered. Pass `overwrite: true` to write into `output_dir` directly; if it already holds files from a previous SimNIBS run, they are cleared first (the clear only ever touches folders recognized as SimNIBS output).
+- **Output folders**: simulation runs use a new `output_dir_<unique-id>` directory by default. `overwrite: true` uses the requested directory only if it is empty; otherwise a new sibling directory is created. CHARM refuses non-empty directories unless `forcerun: true`, which also creates a new sibling. Existing files are never deleted. Completion events carry the actual output path.
+- **Input protection**: use dedicated output directories outside the input MRI/model directories. Outputs cannot contain input files or overlap input model directories. Filesystem roots, the home directory, and the working directory are rejected as outputs.
+- **One task at a time**: CHARM, simulations, and conversions share one processing slot. Additional requests receive a busy error. Shutdown waits for the current task to finish before disconnecting.
+- **Validation**: malformed requests emit an error without stopping the worker. Flags must be booleans; `didt` must be finite; `matsimnibs` must be a finite, non-singular 4x4 matrix with homogeneous last row `[0, 0, 0, 1]`.
 - **GMSH**: `open_in_gmsh` is disabled for simulation runs — results are rendered in InVesalius instead.
 
 ---
