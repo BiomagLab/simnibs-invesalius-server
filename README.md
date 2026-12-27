@@ -141,6 +141,80 @@ Clients that support Socket.IO authentication can instead provide `auth={"token"
 
 ---
 
+## Experimental live cortical field
+
+The optional live worker uses a separate relay session. The existing
+SimNIBS worker and static results still use their original protocol.
+InVesalius needs a client for the events below. This prototype has only
+been exercised with simulated tracking and is intended for development.
+
+### Prepare a subject and start the worker
+
+Use the Windows setup above and an NVIDIA GPU with a CUDA 13 compatible
+driver. Preparation runs under SimNIBS 4.6 (Python 3.11). The worker's
+inline dependencies let uv run cuNIBS 0.6.1 under Python 3.12 separately.
+
+```powershell
+# Once per head, choose a new output file outside the repository.
+uv run python prepare_live.py C:\data\head.msh C:\data\head.live.npz
+
+# Terminal 1, unless the relay is already running
+uv run python relay_server.py 5000
+
+# Terminal 2, replace the example current slope with the intended A/s
+uv run --python 3.12 live_worker.py C:\data\head.msh C:\data\coil.ccd C:\data\head.live.npz http://127.0.0.1:5000 --didt 1000000
+```
+
+Preparation requires scalp (1005) and gray matter (1002) triangles.
+It stores subject geometry, projection weights and default isotropic
+SimNIBS conductivities for the volume tags present. Unknown tissues fail
+preparation. Custom session conductivities and anisotropy are unsupported.
+Keep this file private and use only trusted local inputs. The worker checks
+the mesh SHA-256 and extends the pinned cuNIBS tissue tables in memory.
+Restart the worker to change head, coil or current slope, or after a relay
+disconnect. Use one tracking source per session. The default live session
+is `live`; set `SIMNIBS_SESSION` to change it. Relay token rules apply.
+
+### Client contract
+
+Connect as `neuronavigation` on the same live session. Use the existing
+`from_neuronavigation` and `to_neuronavigation` Socket.IO events with
+the usual `topic` and `data` envelope. All three messages include
+`data.mesh_id`, the lowercase SHA-256 printed during preparation.
+
+| Topic | Additional data |
+|---|---|
+| `Live E-field: Pose` | Send a rigid 4×4 `matsimnibs` in the head frame (mm) and an increasing numeric `timestamp` in monotonic seconds on every tracking sample, including stationary samples. |
+| `Live E-field: Field` | Echoed `timestamp`, `method` (`fem` or `local6d`), `didt` in A/s and binary `values` in V/m. |
+| `Live E-field: Clear` | Hide the previous field. |
+
+Decode `values` as little-endian float32 magnitudes in ascending mesh node
+ID order for surface 1002, matching the static VTK export. Each frame
+must fit the relay's 1,000,000-byte limit (250,000 vertices). The client
+must verify the mesh, vertex mapping, count and timestamp before display,
+distinguish estimates from FEM results, and clear on tracking loss,
+disconnect or stale data. Live frames are never replayed.
+
+### Experimental motion policy
+
+Only the latest pending pose is kept. The following thresholds need
+validation with the actual tracker, coil geometry and network latency.
+
+- Hide the field above 50 mm/s or 60°/s, or if the coil origin is over
+  30 mm from the nearest scalp vertex. This distance does not measure
+  casing clearance.
+- Use FEM above 10 mm/s or 10°/s until the fast-motion cutoff. Slower
+  movement can use a first-order estimate within ±1 mm and ±1° per
+  component in the reference coil frame. Outside that box use FEM.
+- After 300 ms within 0.3 mm and 0.3°, build a local model from a FEM
+  result and 12 extra solves interleaved with tracking. Recenter when
+  stable outside that smaller region.
+- Discard results if a newer pose differs by more than 1 mm or 1°,
+  motion invalidates the calculation, or the server-side age exceeds
+  300 ms. The client must also check end-to-end age using its own clock.
+
+Run the motion checks with `uv run python -m unittest discover -s tests`.
+
 ## Requirements for an existing SimNIBS environment
 
 - Python 3.10+
