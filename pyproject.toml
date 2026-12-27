@@ -1,0 +1,46 @@
+[project]
+name = "simnibs-invesalius-server"
+version = "0.1.0"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "jsonschema==4.26.0",
+    "matplotlib==3.10.8",
+    "mkl==2024.2.2",
+    "numpy==2.3.0",
+    "pillow==12.1.1",
+    "pyopengl==3.1.10",
+    "requests==2.32.5",
+    "tbb==2021.13.0",
+    "brainnet",
+    "brainsynth",
+    "gmsh==4.14.0",
+    "h5py==3.15.1",
+    "torch==2.6.0+cpu",
+    "samseg==0.5a0",
+    "cortech==0.1",
+    "fmm3dpy==1.0.4",
+    "petsc4py==3.22.2",
+    "nibabel==5.3.3",
+    "numba==0.64.0",
+    "pygpc==0.4.4",
+    "pyqt5==5.15.11",
+    "scipy==1.17.1",
+    "simnibs==4.6.0",
+    "python-socketio[client]>=5.18.1",
+    "websockets",
+    "uvicorn>=0.54.0",
+]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'win32'"]
+
+[tool.uv.sources]
+brainnet = { git = "https://github.com/simnibs/brainnet", rev = "v0.2" }
+brainsynth = { git = "https://github.com/simnibs/brainsynth", rev = "v0.1" }
+torch = { url = "https://download.pytorch.org/whl/cpu/torch-2.6.0%2Bcpu-cp311-cp311-win_amd64.whl" }
+samseg = { url = "https://github.com/oulap/samseg_wheels/releases/download/dev/samseg-0.5a0-cp311-cp311-win_amd64.whl" }
+cortech = { url = "https://github.com/simnibs/cortech/releases/download/v0.1/cortech-0.1-cp311-cp311-win_amd64.whl" }
+fmm3dpy = { url = "https://github.com/simnibs/fmm3dpy/releases/download/v1.0.4/fmm3dpy-1.0.4-cp311-cp311-win_amd64.whl" }
+petsc4py = { url = "https://github.com/simnibs/petsc4py/releases/download/v3.22.2/petsc4py-3.22.2-cp311-cp311-win_amd64.whl" }
+simnibs = { url = "https://github.com/simnibs/simnibs/releases/download/v4.6.0/simnibs-4.6.0-cp311-cp311-win_amd64.whl" }
