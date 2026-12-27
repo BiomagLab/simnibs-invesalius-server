@@ -121,5 +121,3 @@ validation with the actual tracker, coil geometry and network latency.
 - Discard results if a newer pose differs by more than 1 mm or 1°,
   motion invalidates the calculation, or the server-side age exceeds
   300 ms. The client must also check end-to-end age using its own clock.
-
-Run the motion checks with `uv run python -m unittest discover -s tests`.
