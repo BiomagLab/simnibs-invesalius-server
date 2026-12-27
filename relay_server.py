@@ -33,6 +33,17 @@ async def _forward(sid, msg, role, event, destination):
         return False
     if role == "simnibs":
         key = session["session"]
+        if msg["topic"] == "Live E-field: Field":
+            # One renderer per live session. Its acknowledgement releases the next frame.
+            peers = list(sio.manager.get_participants("/", f"{key}:{destination}"))
+            if len(peers) != 1:
+                return False
+            renderer, _ = peers[0]
+            try:
+                return await sio.call(event, msg, to=renderer, timeout=1) is True
+            except socketio.exceptions.TimeoutError:
+                await sio.disconnect(renderer)
+                return False
         if msg["topic"] in ("Charm done", "SimNIBS efield loaded", "SimNIBS error"):
             _results[key] = [msg]
         elif (msg["topic"] in ("Open other files", "SimNIBS open nifti") and key in _results
