@@ -37,8 +37,7 @@ def convert(
     mesh = mesh_io.read_msh(result_msh)
 
     report("Interpolating the E-field onto mesh nodes…", 15)
-    field_name, node_values = _node_field(mesh)
-    vector_name, node_vectors = _node_vector_field(mesh)
+    field_name, node_values, vector_name, node_vectors = _node_fields(mesh)
 
     report("Extracting the gray-matter surface…", 95)
     coords, tris, values, vectors = _extract_surface(mesh, node_values, node_vectors, surface_tag)
@@ -59,31 +58,22 @@ def _ncomp(data) -> int:
     return 1 if value.ndim == 1 else int(value.shape[1])
 
 
-def _node_field(mesh):
-    """Return (name, values) with one E-field magnitude per mesh node."""
+def _node_fields(mesh):
+    """Return the scalar and vector fields, interpolating each at most once."""
+    vector_name, vectors = _node_vector_field(mesh)
     # 1) a scalar field already defined on nodes
     for nd in mesh.nodedata:
         if nd.field_name in _SCALAR_CANDIDATES and _ncomp(nd) == 1:
-            return nd.field_name, np.asarray(nd.value, dtype=float).reshape(-1)
+            return nd.field_name, np.asarray(nd.value, dtype=float).reshape(-1), vector_name, vectors
 
     # 2) a scalar field defined on elements -> interpolate to nodes
     for ed in mesh.elmdata:
         if ed.field_name in _SCALAR_CANDIDATES and _ncomp(ed) == 1:
             nd = ed.as_nodedata()
-            return ed.field_name, np.asarray(nd.value, dtype=float).reshape(-1)
+            return ed.field_name, np.asarray(nd.value, dtype=float).reshape(-1), vector_name, vectors
 
-    # 3) a vector field on nodes -> magnitude
-    for nd in mesh.nodedata:
-        if nd.field_name in _VECTOR_CANDIDATES and _ncomp(nd) == 3:
-            v = np.asarray(nd.value, dtype=float).reshape(-1, 3)
-            return "magn" + nd.field_name, np.linalg.norm(v, axis=1)
-
-    # 4) a vector field on elements -> to nodes, then magnitude
-    for ed in mesh.elmdata:
-        if ed.field_name in _VECTOR_CANDIDATES and _ncomp(ed) == 3:
-            nd = ed.as_nodedata()
-            v = np.asarray(nd.value, dtype=float).reshape(-1, 3)
-            return "magn" + ed.field_name, np.linalg.norm(v, axis=1)
+    if vectors is not None:
+        return "magn" + vector_name, np.linalg.norm(vectors, axis=1), vector_name, vectors
 
     available = [nd.field_name for nd in mesh.nodedata] + [ed.field_name for ed in mesh.elmdata]
     raise ValueError(
@@ -115,11 +105,7 @@ def _extract_surface(mesh, node_values: np.ndarray, node_vectors, surface_tag: i
 
     selection = (elm_type == _TRIANGLE_TYPE) & (tag1 == surface_tag)
     if not selection.any():
-        # Fall back to every triangle (the outer surface of the mesh).
-        log.warning("surface tag %s not found; using all triangles", surface_tag)
-        selection = elm_type == _TRIANGLE_TYPE
-    if not selection.any():
-        raise ValueError("mesh has no triangle elements to build a surface from")
+        raise ValueError(f"Mesh has no triangle surface with tag {surface_tag}")
 
     tri_nodes = node_number_list[selection][:, :3]  # 1-based node ids
     used = np.unique(tri_nodes)                      # sorted, 1-based
