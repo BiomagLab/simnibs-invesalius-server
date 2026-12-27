@@ -13,9 +13,12 @@ import numpy as np
 import socketio
 from cunibs import Coil, CoilPose, Subject
 
+from src.simnibs_server.core.live_fields import LiveFields
 from src.simnibs_server.core.motion import MAX_GAP, Motion, difference
 from src.simnibs_server.processing.cortical_solver import CorticalSolver, load_projection
 from src.simnibs_server.processing.local_field import LocalField
+
+FRAME_INTERVAL = 1 / 30
 
 
 def serve(client, solver, data, relay, auth):
@@ -53,54 +56,68 @@ def serve(client, solver, data, relay, auth):
     def send(topic, **payload):
         payload["mesh_id"] = mesh_id
         message = {"topic": "Live E-field: " + topic, "data": payload}
-        if client.call("from_simnibs", message, timeout=2) is not True:
-            raise RuntimeError("Relay rejected live field")
+        return client.call("from_simnibs", message, timeout=2) is True
 
     client.connect(relay, auth=auth, transports=["websocket"])
     print(f"Live worker ready: {mesh_id}", flush=True)
-    model = previous = None
-    visible = False
+    fields = LiveFields(solver.solve, LocalField)
+    previous = None
+    next_update = 0
+
+    def clear():
+        if fields.shown is not None:
+            send("Clear")
+        fields.clear()
+
     try:
         while True:
             with ready:
-                ready.wait_for(lambda: stopped or motion.latest is not previous, timeout=MAX_GAP)
+                timeout = MAX_GAP
+                if fields.shown is not None:
+                    timeout = max(0, previous.received + MAX_GAP - monotonic())
+                ready.wait_for(lambda: stopped or motion.latest is not previous, timeout=timeout)
+                # Coalesce tracker samples without delaying tracking loss or rapid motion.
+                delay = next_update - monotonic()
+                if delay > 0 and not stopped and motion.latest is not previous:
+                    ready.wait_for(lambda: stopped or motion.latest is None
+                                   or motion.latest.mode in ("fast", "far"), timeout=delay)
                 if stopped:
                     return
                 pose = motion.latest
             if pose is None or pose is previous or not pose.accepts(pose, monotonic()):
                 previous = pose
-                if visible:
-                    send("Clear")
-                    visible = False
+                clear()
                 continue
             previous = pose
-            field = None
-            if (model is not None and pose.mode == "stable"
-                    and max(difference(model.frame, pose.matrix)) > 0.3):
-                model = None
-            if model is not None and pose.mode in ("slow", "stable"):
-                field = model.estimate(pose.matrix)
-            method = "local6d" if field is not None else "fem"
-            if field is None:
-                field = solver.solve(pose.matrix[None])
-            if not np.isfinite(field).all():
-                send("Clear")
-                raise ValueError("Nonfinite cortical field")
-            values = field.astype("<f4", copy=False).tobytes()
+            next_update = monotonic() + FRAME_INTERVAL
+            shown = fields.shown
+            if shown is not None and (shown.generation != pose.generation
+                                      or max(difference(shown.matrix, pose.matrix)) > 1):
+                clear()
+                with ready:
+                    if stopped or motion.latest is None or not motion.latest.accepts(pose, monotonic()):
+                        continue
+            result = fields.compute(pose)
+            if result is not None:
+                method, field = result
+                if not np.isfinite(field).all():
+                    clear()
+                    raise ValueError("Nonfinite cortical field")
+                values = field.astype("<f4", copy=False).tobytes()
+                with ready:
+                    latest = motion.latest
+                if latest is None or not latest.accepts(pose, monotonic()):
+                    clear()
+                    continue
+                if not send("Field", timestamp=pose.timestamp, method=method,
+                            didt=solver.didt, values=values):
+                    clear()
+                    continue
+                fields.displayed(pose, method, field)
             with ready:
                 latest = motion.latest
-            if latest is None or not latest.accepts(pose, monotonic()):
-                if visible:
-                    send("Clear")
-                    visible = False
-                continue
-            send("Field", timestamp=pose.timestamp, method=method, didt=solver.didt, values=values)
-            visible = True
-            if method == "fem" and pose.mode == latest.mode == "stable":
-                if model is None:
-                    model = LocalField(pose.matrix, field)
-                if model.slopes is None:
-                    model.advance(solver.solve)
+            if latest is not None and latest.accepts(pose, monotonic()):
+                fields.prepare(latest)
     finally:
         client.disconnect()
 

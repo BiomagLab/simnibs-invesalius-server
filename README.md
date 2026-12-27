@@ -195,9 +195,25 @@ must verify the mesh, vertex mapping, count and timestamp before display,
 distinguish estimates from FEM results, and clear on tracking loss,
 disconnect or stale data. Live frames are never replayed.
 
+Use exactly one navigation client in the live session. Its Socket.IO
+handler for `Live E-field: Field` must **return true after displaying
+the field**. Return false to reject a stale or invalid frame. The worker
+waits for this acknowledgement while tracking continues. The relay
+disconnects an unresponsive viewer after one second to prevent queued
+frames. Acknowledge only after the UI consumes the frame. Returning true
+when adding a frame to a UI queue defeats this protection.
+
+Keep the acknowledged field visible while fresh tracking samples remain
+within 0.1 mm and 0.1° of its pose. The worker suppresses duplicate frames,
+so monitor tracking freshness independently of frame arrival. Hide the
+overlay immediately on tracking loss or when the displayed pose differs by
+more than 1 mm or 1°. Reject delayed frames before painting them.
+
 ### Experimental motion policy
 
-Only the latest pending pose is kept. The following thresholds need
+Only the latest pending pose is kept. Tracking runs at the input rate and
+the worker starts at most 30 visual updates per second. Clears bypass
+that rate limit. The following thresholds need
 validation with the actual tracker, coil geometry and network latency.
 
 - Hide the field above 50 mm/s or 60°/s, or if the coil origin is over
@@ -207,8 +223,10 @@ validation with the actual tracker, coil geometry and network latency.
   movement can use a first-order estimate within ±1 mm and ±1° per
   component in the reference coil frame. Outside that box use FEM.
 - After 300 ms within 0.3 mm and 0.3°, build a local model from a FEM
-  result and 12 extra solves interleaved with tracking. Recenter when
-  stable outside that smaller region.
+  result and 12 extra solves interleaved with tracking. The initial FEM
+  field can be reused for a stationary coil. Movement that breaks stability
+  invalidates unfinished samples even if the coil returns before the next
+  update. Recenter when stable outside that smaller region.
 - Discard results if a newer pose differs by more than 1 mm or 1°,
   motion invalidates the calculation, or the server-side age exceeds
   300 ms. The client must also check end-to-end age using its own clock.
