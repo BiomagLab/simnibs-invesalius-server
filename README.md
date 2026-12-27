@@ -81,7 +81,41 @@ SimNIBS requests from the updated InVesalius include a unique `request_id` in `d
 
 ---
 
+## Windows x64 setup with uv
+
+Install [uv](https://docs.astral.sh/uv/), Git and Visual Studio Build Tools with **Desktop development with C++** (MSVC and the Windows SDK). The `surfa` dependency builds from source. You can skip the standalone SimNIBS installer, Conda and Pixi.
+
+From the repository root, run both commands in PowerShell once per environment.
+
+```powershell
+uv sync
+uv run native.py
+```
+
+1. `uv sync` creates a Python 3.11 environment in `.venv` and downloads SimNIBS 4.6.0 and its Python dependencies. The first download can take several minutes.
+2. **The second command is required.** [native.py](native.py) downloads eight Windows packages from conda-forge, verifies their SHA-256 hashes and extracts the MUMPS bindings and native libraries (including GMP, MPFR, BLAS and LAPACK) into `.venv`. It also registers the DLL directory for Python processes in that environment.
+
+Repeat both steps if you recreate `.venv`. Close processes using it before reinstalling. To check the installation before starting a job, run
+
+```powershell
+uv run python -c "from simnibs import mesh_io, sim_struct; from simnibs.segmentation import charm_main; print(type(sim_struct.SESSION()))"
+```
+
 ## Running
+
+With the Windows setup above, start the relay and worker in separate terminals from the repository root.
+
+```powershell
+# Terminal 1
+uv run python relay_server.py 5000
+
+# Terminal 2
+uv run python server.py 5000
+```
+
+Then run `python app.py --remote-host http://127.0.0.1:5000` from the InVesalius 3 directory in its own Python environment.
+
+### Using an existing SimNIBS installation
 
 Start the relay, then the SimNIBS server (from a SimNIBS-enabled Python environment), then InVesalius pointed at the relay:
 
@@ -107,7 +141,7 @@ Clients that support Socket.IO authentication can instead provide `auth={"token"
 
 ---
 
-## Requirements
+## Requirements for an existing SimNIBS environment
 
 - Python 3.10+
 - SimNIBS 4.x installed with its Python environment active — `simnibs.segmentation.charm_main`, `simnibs.simulation`, and `simnibs.mesh_io` must be importable.

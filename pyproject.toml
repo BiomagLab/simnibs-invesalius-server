@@ -1,43 +1,41 @@
-# Windows x64 with Git and MSVC C++ Build Tools. Run in separate terminals:
-# pixi run python relay_server.py 5000
-# pixi run python server.py 5000
-
 [project]
 name = "simnibs-invesalius-server"
 version = "0.1.0"
-requires-python = "==3.11.*"
+requires-python = ">=3.11,<3.12"
 dependencies = [
-    "python-socketio[client]",
-    "uvicorn",
+    "jsonschema==4.26.0",
+    "matplotlib==3.10.8",
+    "mkl==2024.2.2",
+    "numpy==2.3.0",
+    "pillow==12.1.1",
+    "pyopengl==3.1.10",
+    "requests==2.32.5",
+    "tbb==2021.13.0",
+    "brainnet",
+    "brainsynth",
+    "gmsh==4.14.0",
+    "h5py==3.15.1",
+    "torch==2.6.0+cpu",
+    "samseg==0.5a0",
+    "cortech==0.1",
+    "fmm3dpy==1.0.4",
+    "petsc4py==3.22.2",
+    "nibabel==5.3.3",
+    "numba==0.64.0",
+    "pygpc==0.4.4",
+    "pyqt5==5.15.11",
+    "scipy==1.17.1",
+    "simnibs==4.6.0",
+    "python-socketio[client]>=5.18.1",
     "websockets",
+    "uvicorn>=0.54.0",
 ]
 
-[tool.pixi.workspace]
-channels = ["conda-forge"]
-platforms = ["win-64"]
+[tool.uv]
+package = false
+environments = ["sys_platform == 'win32'"]
 
-[tool.pixi.dependencies]
-python = "3.11.*"
-numpy = "2.3.*"
-mkl = "2024.*"
-tbb = "2021.*"
-mpfr = "*"
-python-mumps = "*"
-freeglut = "*"
-jsonschema = "*"
-matplotlib-base = "*"
-pillow = "*"
-pyopengl = "*"
-requests = "*"
-
-[tool.pixi.pypi-dependencies]
-gmsh = "==4.14.0"
-h5py = "==3.15.1"
-nibabel = "==5.3.3"
-numba = "==0.64.0"
-pygpc = "==0.4.4"
-pyqt5 = "==5.15.11"
-scipy = "==1.17.1"
+[tool.uv.sources]
 brainnet = { git = "https://github.com/simnibs/brainnet", rev = "v0.2" }
 brainsynth = { git = "https://github.com/simnibs/brainsynth", rev = "v0.1" }
 torch = { url = "https://download.pytorch.org/whl/cpu/torch-2.6.0%2Bcpu-cp311-cp311-win_amd64.whl" }
